@@ -1,0 +1,49 @@
+name: Create encrypted Android signing key
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  create-key:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Generate signing key
+        env:
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          test -n "$ANDROID_KEYSTORE_PASSWORD" || { echo "Missing ANDROID_KEYSTORE_PASSWORD secret"; exit 1; }
+          test -n "$ANDROID_KEY_PASSWORD" || { echo "Missing ANDROID_KEY_PASSWORD secret"; exit 1; }
+
+          keytool -genkeypair -noprompt \
+            -keystore "$RUNNER_TEMP/kurukshetra-release.jks" \
+            -storetype JKS \
+            -storepass "$ANDROID_KEYSTORE_PASSWORD" \
+            -keypass "$ANDROID_KEY_PASSWORD" \
+            -alias kurukshetra \
+            -keyalg RSA -keysize 4096 -validity 10000 \
+            -dname "CN=Kurukshetra Android, O=Kurukshetra Project, C=IN"
+
+      - name: Encrypt private signing key for safe download
+        env:
+          KEY_BACKUP_PASSWORD: ${{ secrets.KEY_BACKUP_PASSWORD }}
+        run: |
+          set -euo pipefail
+          test -n "$KEY_BACKUP_PASSWORD" || { echo "Missing KEY_BACKUP_PASSWORD secret"; exit 1; }
+          openssl enc -aes-256-cbc -salt -pbkdf2 -iter 600000 \
+            -in "$RUNNER_TEMP/kurukshetra-release.jks" \
+            -out "$RUNNER_TEMP/kurukshetra-release.jks.enc" \
+            -pass env:KEY_BACKUP_PASSWORD
+          rm -f "$RUNNER_TEMP/kurukshetra-release.jks"
+
+      - name: Upload encrypted key
+        uses: actions/upload-artifact@v4
+        with:
+          name: kurukshetra-encrypted-signing-key
+          path: ${{ runner.temp }}/kurukshetra-release.jks.enc
+          if-no-files-found: error
+          retention-days: 7
