@@ -16,6 +16,7 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback, Run
     private Thread thread;
     private volatile boolean running;
     private Game game;
+    private final AudioEngine audio = new AudioEngine();
     private Bitmap bmp;
     private final Paint paint = new Paint();
     private final Paint ui = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -49,6 +50,7 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback, Run
         joyR = m * 0.18f; btnR = m * 0.13f; btnX = w - btnR * 1.9f; btnY = h - btnR * 1.9f;
         if (game == null) newGame();
         if (thread == null) {
+            audio.start();
             running = true;
             thread = new Thread(this, "game");
             thread.start();
@@ -57,6 +59,7 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback, Run
 
     @Override public void surfaceDestroyed(SurfaceHolder holder) {
         running = false;
+        audio.stop();
         if (thread != null) {
             try { thread.join(); } catch (InterruptedException ignored) { }
             thread = null;
@@ -76,6 +79,7 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback, Run
                 Game.Input in = readInput();
                 if (game.finished && in.attack) newGame();      // tap the sword button to play again
                 game.tick(in);
+                audio.update(game, Math.abs(in.move) + Math.abs(in.strafe) > 0.05f);
                 acc -= STEP; n++;
             }
             if (n == 0) {
