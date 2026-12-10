@@ -29,6 +29,13 @@ public class Game {
     static float exp(float a) { return (float) Math.exp(a); }
     static float pow(float a, float b) { return (float) Math.pow(a, b); }
     static float hypot(float a, float b) { return (float) Math.sqrt(a * a + b * b); }
+    static final float[] SINT = new float[4096];
+    static { for (int i = 0; i < 4096; i++) SINT[i] = (float) Math.sin(i * 2.0 * Math.PI / 4096.0); }
+    static float fsin(float a) { return SINT[(int) (a * 651.8986f) & 4095]; }      // fast sine (table)
+    static final float[] POW04 = new float[257];
+    static { for (int i = 0; i <= 256; i++) POW04[i] = (float) Math.pow(i / 256.0, 0.4); }
+    static final float[] FOGT = new float[2401];
+    static { for (int i = 0; i <= 2400; i++) FOGT[i] = (float) (1.0 - Math.exp(-(i / 4.0) * 0.018)); }
 
     static float hash2(int x, int y) {
         int h = x * 374761393 + y * 668265263;
@@ -58,6 +65,7 @@ public class Game {
     static final float FOG0 = 0.62f, FOG1 = 0.20f, FOG2 = 0.10f;
 
     final ArrayList<Pyre> pyres = new ArrayList<>();
+    float[] pyX, pyZ, pyPh, pyF; int nPy;
     final ArrayList<Box> boxes = new ArrayList<>();
     final ArrayList<Soldier> soldiers = new ArrayList<>();
     final ArrayList<Drop> drops = new ArrayList<>();
@@ -90,6 +98,9 @@ public class Game {
         for (int i = 0; i < tmTable.length; i++) tmTable[i] = 1.0f - exp(-1.3f * (i / 256.0f));
         for (int i = 0; i < powTable.length; i++) powTable[i] = pow(i / 1023.0f, 0.85f);
         buildScene();
+        nPy = pyres.size();
+        pyX = new float[nPy]; pyZ = new float[nPy]; pyPh = new float[nPy]; pyF = new float[nPy];
+        for (int i = 0; i < nPy; i++) { pyX[i] = pyres.get(i).x; pyZ[i] = pyres.get(i).z; pyPh[i] = pyres.get(i).phase; }
         updateCam();
     }
 
@@ -101,14 +112,12 @@ public class Game {
     void lightAt(float x, float y, float z, float nx, float ny, float nz) {
         float nd = Math.max(0.0f, nx * sunX + ny * sunY + nz * sunZ);
         float r = 0.45f + 0.9f * nd, g = 0.22f + 0.378f * nd, b = 0.20f + 0.198f * nd;
-        for (int i = 0; i < pyres.size(); i++) {
-            Pyre py = pyres.get(i);
-            float dx = py.x - x, dy = 1 - y, dz = py.z - z;
+        for (int i = 0; i < nPy; i++) {
+            float dx = pyX[i] - x, dy = 1 - y, dz = pyZ[i] - z;
             float d2 = dx * dx + dy * dy + dz * dz;
             if (d2 > 2500) continue;
-            float flick = 1.0f + 0.25f * sin(T * 0.3f + py.phase * 7);
             float nl = 0.4f + 0.6f * Math.max(0.0f, (nx * dx + ny * dy + nz * dz) / sqrt(d2 + 0.001f));
-            float k = 2.4f * flick * nl / (1.0f + 0.12f * d2);
+            float k = 2.4f * pyF[i] * nl / (1.0f + 0.12f * d2);
             r += k; g += 0.5f * k; b += 0.15f * k;
         }
         float bx = BX - x, by = BY + 4 - y, bz = BZ - z;
@@ -117,10 +126,11 @@ public class Game {
     }
 
     void skyColor(float dx, float dy, float dz) {
-        float h = clamp01(dy), m = pow(h, 0.4f);
+        float h = clamp01(dy), m = POW04[(int) (h * 256.0f)];
         float r = mixf(FOG0, 0.10f, m), g = mixf(FOG1, 0.02f, m), b = mixf(FOG2, 0.05f, m);
         float s = Math.max(0.0f, dx * sunX + dy * sunY + dz * sunZ);
-        float k = pow(s, 40.0f) * 0.8f;
+        float s2 = s * s, s4 = s2 * s2, s8 = s4 * s4, s16 = s8 * s8, s32 = s16 * s16;
+        float k = s32 * s8 * 0.8f;
         r += k; g += 0.5f * k; b += 0.2f * k;
         if (s > 0.9993f) { r += 2.5f; g += 1.6f; b += 0.9f; }
         C[0] = r; C[1] = g; C[2] = b;
@@ -129,17 +139,20 @@ public class Game {
     void floorColor(float x, float z) {
         float rz0 = riverZ(x), hw = riverHalf(x);
         float dist = Math.abs(z - rz0);
-        float n1 = vnoise(x * 0.3f, z * 0.3f), n2 = vnoise(x * 2.5f, z * 2.5f);
-        float rip = 0.5f + 0.5f * sin(x * 1.1f + z * 0.6f + n1 * 7.0f);
+        float n1 = vnoise(x * 0.3f, z * 0.3f);
+        float ddx = x - camX, ddz = z - camZ;
+        float n2 = (ddx * ddx + ddz * ddz > 300.0f) ? 0.5f : vnoise(x * 2.5f, z * 2.5f);   // fine sand detail only up close
+        float rip = 0.5f + 0.5f * fsin(x * 1.1f + z * 0.6f + n1 * 7.0f);
         lightAt(x, 0, z, 0, 1, 0);
         float lr = L[0], lg = L[1], lb = L[2];
         if (dist < hw) {   // river of blood
             float flow = vnoise(x * 0.7f - T * 0.015f, z * 1.8f);
-            float glint = pow(vnoise(x * 3.5f - T * 0.06f, z * 3.5f), 5.0f);
+            float gn = vnoise(x * 3.5f - T * 0.06f, z * 3.5f), gn2 = gn * gn;
+            float glint = gn2 * gn2 * gn;
             float a = 0.5f + flow;
             float r = 0.30f * a * lr, g = 0.015f * a * lg, b = 0.02f * a * lb;
             float dc = hypot(x - camX, z - camZ);
-            float ring = Math.max(0.0f, sin(dc * 5.0f - T * 0.17f)) * exp(-dc * 0.35f);
+            float ring = dc > 12 ? 0 : Math.max(0.0f, fsin(dc * 5.0f - T * 0.17f)) * exp(-dc * 0.35f);
             float wr = wading * ring * 0.8f;
             C[0] = r + 0.9f * glint * 0.9f + 0.12f + 0.5f * wr;
             C[1] = g + 0.25f * glint * 0.9f + 0.02f + 0.08f * wr;
@@ -479,6 +492,7 @@ public class Game {
     }
 
     public void render() {
+        for (int i = 0; i < nPy; i++) pyF[i] = 1.0f + 0.25f * sin(T * 0.3f + pyPh[i] * 7);
         for (int y = 0; y < H; y++) {
             float dy = dys[y];
             for (int x = 0; x < W; x++) {
@@ -489,7 +503,7 @@ public class Game {
                     float t = -camY / dy;
                     if (t < 600) {
                         floorColor(camX + dX * t, camZ + dZ * t);
-                        float f = 1.0f - exp(-t * 0.018f);
+                        float f = FOGT[(int) (t * 4.0f)];
                         img[i * 3] = C[0] + (FOG0 - C[0]) * f; img[i * 3 + 1] = C[1] + (FOG1 - C[1]) * f; img[i * 3 + 2] = C[2] + (FOG2 - C[2]) * f;
                         depth[i] = 1.0f / t;
                         continue;

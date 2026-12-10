@@ -11,7 +11,7 @@ import android.view.SurfaceView;
 
 /** Draws the software-rendered game and handles touch: left = move stick, right = drag to look, button = sword. */
 public class GameView extends SurfaceView implements SurfaceHolder.Callback, Runnable {
-    private static final int GAME_W = 288;      // lower = faster, higher = sharper
+    private static final int GAME_W = 240;      // lower = faster, higher = sharper
 
     private Thread thread;
     private volatile boolean running;
