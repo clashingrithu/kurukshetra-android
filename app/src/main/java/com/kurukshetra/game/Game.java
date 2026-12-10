@@ -163,8 +163,16 @@ public class Game {
         float ddx = x - camX, ddz = z - camZ;
         float n2 = (ddx * ddx + ddz * ddz > 300.0f) ? 0.5f : vnoise(x * 2.5f, z * 2.5f);   // fine sand detail only up close
         float rip = 0.5f + 0.5f * fsin(x * 1.1f + z * 0.6f + n1 * 7.0f);
-        lightAt(L, x, 0, z, 0, 1, 0);
-        float lr = L[0], lg = L[1], lb = L[2];
+        // Floor lighting uses a cheap ambient + distant focal-light approximation.
+        // Full lightAt() loops over every pyre and performs a square root per pixel;
+        // doing that for the entire floor dominated the software-rendering frame time.
+        float nd = Math.max(0.0f, sunY);
+        float lr = 0.45f + 0.9f * nd;
+        float lg = 0.22f + 0.378f * nd;
+        float lb = 0.20f + 0.198f * nd;
+        float bx = BX - x, bz = BZ - z;
+        float glow = 3.0f / (1.0f + 0.03f * (bx * bx + 16.0f + bz * bz));
+        lr += glow; lg += 0.9f * glow; lb += 0.6f * glow;
         if (dist < hw) {   // river of blood
             float flow = vnoise(x * 0.7f - T * 0.015f, z * 1.8f);
             float gn = vnoise(x * 3.5f - T * 0.06f, z * 3.5f), gn2 = gn * gn;
