@@ -15,7 +15,7 @@ final class AudioEngine {
     private static final int RATE = 22050;
     private static final int FRAMES = 512;
     private static final int SWING = 1, CLASH = 2, HIT = 3, FOOTSTEP = 4,
-            ENEMY_HIT = 5, WATER_STEP = 6, DEATH = 7;
+            ENEMY_HIT = 5, WATER_STEP = 6, DEATH = 7, VICTORY = 8;
 
     private static final class Event {
         final int type;
@@ -35,7 +35,7 @@ final class AudioEngine {
     private volatile int scene;
     private Thread thread;
     private AudioTrack track;
-    private int lastPhase = -1, lastHp = 100, footTicks, lastAttackT;
+    private int lastPhase = -1, lastHp = 100, footTicks, lastAttackT, lastDeadTimer;
     private float lastX, lastZ;
     private long noiseState = 0x1234abcdL;
 
@@ -83,18 +83,41 @@ final class AudioEngine {
             lastPhase = g.phase;
             scene = g.phase;
             if (g.phase == 2) enqueue(CLASH, 0, 0, g.yaw);
-            if (g.phase == 3) enqueue(DEATH, 0, 0, g.yaw);
+            if (g.phase == 3) enqueue(VICTORY, g.px, g.pz, g.yaw);
         }
         if (g.attackT > 0 && lastAttackT == 0) enqueue(SWING, 0, 0, g.yaw);
-        if (g.attackT == 8 && lastAttackT != 8) enqueue(HIT, 0, 0, g.yaw);
-        if (g.hp < lastHp) enqueue(ENEMY_HIT, 0, 0, g.yaw);
+        if (g.attackT == 7 && lastAttackT != 7) {
+            Game.Soldier nearest = null;
+            float best = Float.MAX_VALUE;
+            for (Game.Soldier soldier : g.soldiers) {
+                if (!soldier.alive) continue;
+                float dx = soldier.x - g.px, dz = soldier.z - g.pz;
+                float d2 = dx * dx + dz * dz;
+                if (d2 < best) { best = d2; nearest = soldier; }
+            }
+            if (nearest != null && best < 2.8f * 2.8f)
+                enqueue(HIT, nearest.x, nearest.z, g.yaw);
+        }
+        if (g.hp < lastHp) {
+            Game.Soldier nearest = null;
+            float best = Float.MAX_VALUE;
+            for (Game.Soldier soldier : g.soldiers) {
+                if (!soldier.alive) continue;
+                float dx = soldier.x - g.px, dz = soldier.z - g.pz;
+                float d2 = dx * dx + dz * dz;
+                if (d2 < best) { best = d2; nearest = soldier; }
+            }
+            if (nearest != null) enqueue(ENEMY_HIT, nearest.x, nearest.z, g.yaw);
+        }
+        if (g.deadTimer > 0 && lastDeadTimer == 0) enqueue(DEATH, g.px, g.pz, g.yaw);
+        lastDeadTimer = g.deadTimer;
         lastHp = g.hp;
         lastAttackT = g.attackT;
 
         if (moving && (g.phase == 1 || g.phase == 2)) {
             if (++footTicks >= (g.wading > 0.5f ? 16 : 12)) {
                 footTicks = 0;
-                enqueue(g.wading > 0.5f ? WATER_STEP : FOOTSTEP, 0, 0, g.yaw);
+                enqueue(g.wading > 0.5f ? WATER_STEP : FOOTSTEP, g.px, g.pz, g.yaw);
             }
         } else footTicks = 0;
         lastX = g.px; lastZ = g.pz;
@@ -129,6 +152,7 @@ final class AudioEngine {
                         case HIT: v.length = 6500; v.frequency = 72; break;
                         case FOOTSTEP: v.length = 3000; v.frequency = 58; break;
                         case WATER_STEP: v.length = 4200; v.frequency = 115; break;
+                        case VICTORY: v.length = 24000; v.frequency = 440; break;
                         case ENEMY_HIT: v.length = 7000; v.frequency = 125; break;
                         default: v.length = 18000; v.frequency = 55; break;
                     }
@@ -159,6 +183,9 @@ final class AudioEngine {
                     } else if (v.type == FOOTSTEP || v.type == WATER_STEP) {
                         v.phase += 2 * Math.PI * v.frequency / RATE;
                         wave = (float)Math.sin(v.phase) * 0.65f + n * (v.type == WATER_STEP ? 0.35f : 0.12f);
+                    } else if (v.type == VICTORY) {
+                        v.phase += 2 * Math.PI * (v.frequency + 220 * t) / RATE;
+                        wave = (float)Math.sin(v.phase) * 0.45f + (float)Math.sin(v.phase * 1.5) * 0.18f;
                     } else {
                         v.phase += 2 * Math.PI * (v.frequency * (1 - 0.45f * t)) / RATE;
                         wave = (float)Math.sin(v.phase) * 0.55f + n * 0.55f;
