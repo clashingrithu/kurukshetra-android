@@ -32,6 +32,22 @@ jobs:
           test -n "$KEYSTORE_BASE64" || { echo "Missing ANDROID_KEYSTORE_BASE64 repository secret"; exit 1; }
           echo "$KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/kurukshetra-release.jks"
 
+      - name: Validate release signing key
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          ANDROID_KEYSTORE_PATH: ${{ runner.temp }}/kurukshetra-release.jks
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+        run: |
+          test -s "$ANDROID_KEYSTORE_PATH" || { echo "Decoded keystore file is empty"; exit 1; }
+          test -n "$ANDROID_KEYSTORE_PASSWORD" || { echo "Missing ANDROID_KEYSTORE_PASSWORD repository secret"; exit 1; }
+          test -n "$ANDROID_KEY_ALIAS" || { echo "Missing ANDROID_KEY_ALIAS repository secret"; exit 1; }
+          if ! keytool -list -keystore "$ANDROID_KEYSTORE_PATH" -storepass "$ANDROID_KEYSTORE_PASSWORD" -alias "$ANDROID_KEY_ALIAS" >/dev/null 2>&1; then
+            echo "Keystore validation failed. Check that ANDROID_KEYSTORE_BASE64 encodes the original .jks/.keystore file, and that the store password and alias match."
+            exit 1
+          fi
+          echo "Release keystore format, password, and alias validated."
+
       - name: Build signed release APK
         if: startsWith(github.ref, 'refs/tags/v')
         env:
