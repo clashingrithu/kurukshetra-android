@@ -139,7 +139,7 @@ final class AudioEngine {
 
     private void audioLoop() {
         short[] pcm = new short[FRAMES * 2];
-        float ambiencePhase = 0, ambiencePhase2 = 0;
+        float ambiencePhase = 0, ambiencePhase2 = 0, musicPhase1 = 0, musicPhase2 = 0, musicPhase3 = 0;
         while (running) {
             for (int i = 0; i < FRAMES; i++) {
                 Event e;
@@ -168,7 +168,16 @@ final class AudioEngine {
                 float fire = (scene == 1 || scene == 2 || scene == 3 || scene == 4)
                         ? Math.max(0, noise() - 0.72f) * 0.12f : 0;
                 float bed = (wind + fire) * ambience;
-                left += bed; right += bed;
+                // A quiet synthesized drone changes harmony when combat begins.
+                float musicGain = scene == 2 ? 0.075f : (scene == 0 || scene == 5 ? 0.025f : 0.045f);
+                float root = scene == 2 ? 73.42f : 55.0f;
+                musicPhase1 += 2.0f * (float)Math.PI * root / RATE;
+                musicPhase2 += 2.0f * (float)Math.PI * root * 1.5f / RATE;
+                musicPhase3 += 2.0f * (float)Math.PI * root * 2.0f / RATE;
+                float drone = ((float)Math.sin(musicPhase1) * 0.55f
+                        + (float)Math.sin(musicPhase2) * 0.25f
+                        + (float)Math.sin(musicPhase3) * 0.12f) * musicGain;
+                left += bed + drone; right += bed + drone;
 
                 for (int j = voices.size() - 1; j >= 0; j--) {
                     Voice v = voices.get(j);
