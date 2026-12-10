@@ -8,6 +8,8 @@ import android.view.WindowManager;
 
 public class MainActivity extends Activity {
     private GameView gameView;
+    private UpdateManager updateManager;
+
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
@@ -18,9 +20,17 @@ public class MainActivity extends Activity {
         }
         gameView = new GameView(this);
         setContentView(gameView);
+        updateManager = new UpdateManager(this);
+        updateManager.checkForUpdate();
+    }
+
+    @Override protected void onResume() {
+        super.onResume();
+        if (updateManager != null) updateManager.onResume();
     }
 
     @Override protected void onDestroy() {
+        if (updateManager != null) updateManager.release();
         if (gameView != null) gameView.release();
         super.onDestroy();
     }
