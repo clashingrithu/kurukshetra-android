@@ -22,6 +22,10 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback, Run
     private Bitmap bmp;
     private final Paint paint = new Paint();
     private final Paint ui = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint fpsPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private long fpsWindowStartNanos;
+    private int fpsFrames;
+    private float displayedFps;
     private final Rect dst = new Rect();
     private final Object lock = new Object();
 
@@ -100,11 +104,30 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback, Run
                 if (c != null) {
                     c.drawBitmap(bmp, null, dst, paint);
                     drawControls(c);
+                    drawFps(c);
                 }
             } finally {
                 if (c != null) h.unlockCanvasAndPost(c);
             }
         }
+    }
+
+    private void drawFps(Canvas c) {
+        long now = System.nanoTime();
+        if (fpsWindowStartNanos == 0L) fpsWindowStartNanos = now;
+        fpsFrames++;
+        long elapsed = now - fpsWindowStartNanos;
+        if (elapsed >= 1_000_000_000L) {
+            displayedFps = fpsFrames * 1_000_000_000f / elapsed;
+            fpsFrames = 0;
+            fpsWindowStartNanos = now;
+        }
+
+        fpsPaint.setColor(0xEEFFFFFF);
+        fpsPaint.setTextSize(Math.max(18f, Math.min(sw, sh) * 0.035f));
+        fpsPaint.setShadowLayer(3f, 1f, 1f, 0xCC000000);
+        c.drawText("FPS: " + Math.round(displayedFps), 16f, fpsPaint.getTextSize() + 12f, fpsPaint);
+        fpsPaint.clearShadowLayer();
     }
 
     private void speakStoryCaption() {
