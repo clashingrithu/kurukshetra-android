@@ -1,6 +1,10 @@
 package com.kurukshetra.game;
 
 import java.util.ArrayList;
+import java.util.concurrent.Callable;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 
 /** KURUKSHETRA - Part 1: The Dream. Pure Java software renderer + game logic (no Android classes). */
 public class Game {
@@ -86,6 +90,22 @@ public class Game {
     final float[] tmTable = new float[3072], powTable = new float[1024];
     final Box tmpBox = new Box();
 
+    // ---------- multi-core helper ----------
+    interface Band { void run(int y0, int y1, int worker); }
+    static final int NT = Integer.getInteger("kur.threads", Math.max(1, Math.min(4, Runtime.getRuntime().availableProcessors())));
+    static final ExecutorService POOL = NT > 1 ? Executors.newFixedThreadPool(NT, r -> { Thread t = new Thread(r, "render"); t.setDaemon(true); return t; }) : null;
+    final float[][] wL = new float[NT][3], wC = new float[NT][3];
+
+    void runBands(final Band band) {
+        if (POOL == null) { band.run(0, H, 0); return; }
+        ArrayList<Future<?>> fs = new ArrayList<>();
+        for (int k = 0; k < NT; k++) {
+            final int w = k, y0 = H * k / NT, y1 = H * (k + 1) / NT;
+            fs.add(POOL.submit((Callable<Object>) () -> { band.run(y0, y1, w); return null; }));
+        }
+        try { for (Future<?> f : fs) f.get(); } catch (Exception e) { throw new RuntimeException(e); }
+    }
+
     public Game(int w, int h) {
         W = w; H = h;
         fb = new int[W * H]; img = new float[W * H * 3]; depth = new float[W * H];
@@ -109,7 +129,7 @@ public class Game {
     static float riverHalf(float x) { return 4.5f + sin(x * 0.2f); }
     static boolean inRiver(float x, float z) { return Math.abs(z - riverZ(x)) < riverHalf(x); }
 
-    void lightAt(float x, float y, float z, float nx, float ny, float nz) {
+    void lightAt(float[] L, float x, float y, float z, float nx, float ny, float nz) {
         float nd = Math.max(0.0f, nx * sunX + ny * sunY + nz * sunZ);
         float r = 0.45f + 0.9f * nd, g = 0.22f + 0.378f * nd, b = 0.20f + 0.198f * nd;
         for (int i = 0; i < nPy; i++) {
@@ -125,7 +145,7 @@ public class Game {
         L[0] = r + k; L[1] = g + 0.9f * k; L[2] = b + 0.6f * k;
     }
 
-    void skyColor(float dx, float dy, float dz) {
+    void skyColor(float[] C, float dx, float dy, float dz) {
         float h = clamp01(dy), m = POW04[(int) (h * 256.0f)];
         float r = mixf(FOG0, 0.10f, m), g = mixf(FOG1, 0.02f, m), b = mixf(FOG2, 0.05f, m);
         float s = Math.max(0.0f, dx * sunX + dy * sunY + dz * sunZ);
@@ -136,14 +156,14 @@ public class Game {
         C[0] = r; C[1] = g; C[2] = b;
     }
 
-    void floorColor(float x, float z) {
+    void floorColor(float[] L, float[] C, float x, float z) {
         float rz0 = riverZ(x), hw = riverHalf(x);
         float dist = Math.abs(z - rz0);
         float n1 = vnoise(x * 0.3f, z * 0.3f);
         float ddx = x - camX, ddz = z - camZ;
         float n2 = (ddx * ddx + ddz * ddz > 300.0f) ? 0.5f : vnoise(x * 2.5f, z * 2.5f);   // fine sand detail only up close
         float rip = 0.5f + 0.5f * fsin(x * 1.1f + z * 0.6f + n1 * 7.0f);
-        lightAt(x, 0, z, 0, 1, 0);
+        lightAt(L, x, 0, z, 0, 1, 0);
         float lr = L[0], lg = L[1], lb = L[2];
         if (dist < hw) {   // river of blood
             float flow = vnoise(x * 0.7f - T * 0.015f, z * 1.8f);
@@ -244,7 +264,7 @@ public class Game {
                 ctx += wv[i][0] * 0.25f; cty += wv[i][1] * 0.25f; ctz += wv[i][2] * 0.25f;
             }
             if (wnx * (ctx - camX) + wny * (cty - camY) + wnz * (ctz - camZ) >= 0) continue;
-            lightAt(ctx, cty, ctz, wnx, wny, wnz);
+            lightAt(L, ctx, cty, ctz, wnx, wny, wnz);
             float cr = b.r * L[0], cg = b.g * L[1], cb = b.b * L[2];
             toCam(ctx, cty, ctz);
             float fog = 1.0f - exp(-Math.max(0.0f, tc[2]) * 0.018f);
@@ -470,8 +490,10 @@ public class Game {
     }
 
     // ---------- frame ----------
-    void finalizeFrame() {
-        for (int y = 0; y < H; y++) {
+    void finalizeFrame() { runBands((a, b, w) -> finalizeBand(a, b)); }
+
+    void finalizeBand(int y0, int y1) {
+        for (int y = y0; y < y1; y++) {
             float dy = (y - H / 2.0f) / (H / 2.0f);
             for (int x = 0; x < W; x++) {
                 float dx = (x - W / 2.0f) / (W / 2.0f);
@@ -491,9 +513,8 @@ public class Game {
         }
     }
 
-    public void render() {
-        for (int i = 0; i < nPy; i++) pyF[i] = 1.0f + 0.25f * sin(T * 0.3f + pyPh[i] * 7);
-        for (int y = 0; y < H; y++) {
+    void skyAndFloor(int y0, int y1, float[] LL, float[] CC) {
+        for (int y = y0; y < y1; y++) {
             float dy = dys[y];
             for (int x = 0; x < W; x++) {
                 float dx = dxs[x];
@@ -502,19 +523,24 @@ public class Game {
                 if (dy < -1e-4f) {
                     float t = -camY / dy;
                     if (t < 600) {
-                        floorColor(camX + dX * t, camZ + dZ * t);
+                        floorColor(LL, CC, camX + dX * t, camZ + dZ * t);
                         float f = FOGT[(int) (t * 4.0f)];
-                        img[i * 3] = C[0] + (FOG0 - C[0]) * f; img[i * 3 + 1] = C[1] + (FOG1 - C[1]) * f; img[i * 3 + 2] = C[2] + (FOG2 - C[2]) * f;
+                        img[i * 3] = CC[0] + (FOG0 - CC[0]) * f; img[i * 3 + 1] = CC[1] + (FOG1 - CC[1]) * f; img[i * 3 + 2] = CC[2] + (FOG2 - CC[2]) * f;
                         depth[i] = 1.0f / t;
                         continue;
                     }
                 }
                 float l = sqrt(dX * dX + dy * dy + dZ * dZ);
-                skyColor(dX / l, dy / l, dZ / l);
-                img[i * 3] = C[0]; img[i * 3 + 1] = C[1]; img[i * 3 + 2] = C[2];
+                skyColor(CC, dX / l, dy / l, dZ / l);
+                img[i * 3] = CC[0]; img[i * 3 + 1] = CC[1]; img[i * 3 + 2] = CC[2];
                 depth[i] = 0;
             }
         }
+    }
+
+    public void render() {
+        for (int i = 0; i < nPy; i++) pyF[i] = 1.0f + 0.25f * sin(T * 0.3f + pyPh[i] * 7);
+        runBands((a, b, w) -> skyAndFloor(a, b, wL[w], wC[w]));
         for (int i = 0; i < boxes.size(); i++) drawBox(boxes.get(i));
         for (int i = 0; i < soldiers.size(); i++) if (soldiers.get(i).alive) drawSoldier(soldiers.get(i));
         drawFlames();
