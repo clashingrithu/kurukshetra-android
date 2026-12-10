@@ -17,6 +17,8 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback, Run
     private volatile boolean running;
     private Game game;
     private final AudioEngine audio = new AudioEngine();
+    private final Narrator narrator;
+    private String lastNarratedLine = "";
     private Bitmap bmp;
     private final Paint paint = new Paint();
     private final Paint ui = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -30,6 +32,7 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback, Run
 
     public GameView(Context c) {
         super(c);
+        narrator = new Narrator(c);
         getHolder().addCallback(this);
         setFocusable(true);
         paint.setFilterBitmap(false);
@@ -38,6 +41,7 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback, Run
     private void newGame() {
         int gh = Math.max(100, Math.min(220, Math.round(GAME_W * (float) sh / sw)));
         game = new Game(GAME_W, gh);
+        lastNarratedLine = "";
         bmp = Bitmap.createBitmap(GAME_W, gh, Bitmap.Config.ARGB_8888);
     }
 
@@ -79,6 +83,7 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback, Run
                 Game.Input in = readInput();
                 if (game.finished && in.attack) newGame();      // tap the sword button to play again
                 game.tick(in);
+                speakStoryCaption();
                 audio.update(game, Math.abs(in.move) + Math.abs(in.strafe) > 0.05f);
                 acc -= STEP; n++;
             }
@@ -100,6 +105,19 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback, Run
                 if (c != null) h.unlockCanvasAndPost(c);
             }
         }
+    }
+
+    private void speakStoryCaption() {
+        if (game.vA <= 0.08f) return;
+        String line = (game.vTop + " " + game.vBot).trim().replaceAll("\\s+", " ");
+        if (line.isEmpty() || line.equals(lastNarratedLine)) return;
+        lastNarratedLine = line;
+        narrator.speak(line);
+    }
+
+    void release() {
+        narrator.shutdown();
+        audio.stop();
     }
 
     private Game.Input readInput() {
