@@ -2,6 +2,8 @@ plugins {
     id 'com.android.application'
 }
 
+def releaseStorePath = System.getenv('ANDROID_KEYSTORE_PATH')
+
 android {
     namespace 'com.kurukshetra.game'
     compileSdk 34
@@ -10,12 +12,28 @@ android {
         applicationId 'com.kurukshetra.game'
         minSdk 21
         targetSdk 34
-        versionCode 1
-        versionName '1.0'
+        versionCode (System.getenv('VERSION_CODE') ?: '1').toInteger()
+        versionName System.getenv('VERSION_NAME') ?: '1.0'
     }
+
+    signingConfigs {
+        release {
+            storeFile file(releaseStorePath ?: 'release-keystore-not-configured.jks')
+            storePassword System.getenv('ANDROID_KEYSTORE_PASSWORD') ?: ''
+            keyAlias System.getenv('ANDROID_KEY_ALIAS') ?: ''
+            keyPassword System.getenv('ANDROID_KEY_PASSWORD') ?: ''
+        }
+    }
+
     buildTypes {
-        release { minifyEnabled false }
+        debug {
+        }
+        release {
+            signingConfig signingConfigs.release
+            minifyEnabled false
+        }
     }
+
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
         targetCompatibility JavaVersion.VERSION_17
