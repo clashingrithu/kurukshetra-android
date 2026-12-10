@@ -238,10 +238,8 @@ public final class UpdateManager {
         });
     }
 
-    private void release() {
+    public void release() {
         unregisterReceiver();
         executor.shutdownNow();
     }
-
-    public void releaseManager() { release(); }
 }
